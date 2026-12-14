@@ -1743,5 +1743,63 @@
     }
   ];
 
-  window.CONJ_DATA = { BLOCKS, VERBS, TABLES };
+  // 6 niveles sucesivos con umbral de ejercicios requeridos (req) para desbloquear el siguiente
+  const LEVELS = [
+    {
+      id: "lv1",
+      num: 1,
+      badge: "A1",
+      title: "Primeros pasos y Presente",
+      desc: "El verbo ser (εἰμί), las desinencias primarias y el Presente regular.",
+      req: 4,
+      tables: ["birr_eimi", "b0_prim", "b1_pres_act", "b1_pres_mp", "birr_fhmi", "birr_ecw"]
+    },
+    {
+      id: "lv2",
+      num: 2,
+      badge: "A1+",
+      title: "El pasado cotidiano",
+      desc: "Aumento temporal, Imperfecto activo/medio e irregulares clave (οἶδα, εἶμι).",
+      req: 4,
+      tables: ["b0_sec", "b1_impf_act", "b1_impf_mp", "birr_oida", "birr_eimi_go"]
+    },
+    {
+      id: "lv3",
+      num: 3,
+      badge: "A2",
+      title: "Verbos contractos (-άω, -έω, -όω)",
+      desc: "Contracciones vocálicas en Presente e Imperfecto (τιμάω, ποιέω, δηλόω).",
+      req: 3,
+      tables: ["b2_a_pres", "b2_e_pres", "b2_o_pres", "b2_impf"]
+    },
+    {
+      id: "lv4",
+      num: 4,
+      badge: "B1",
+      title: "Narración y futuro (Aoristo y Futuro)",
+      desc: "Supletivos esenciales (ἦλθον, εἶπον, εἶδον), Aoristo 1º/2º/pasivo y Futuro.",
+      req: 6,
+      tables: ["birr_supl", "b3_aor1_act", "b3_aor1_med", "b3_aor2_act", "b3_aor2_med", "b3_aor_pas", "b4_fut_am", "b4_fut_pas"]
+    },
+    {
+      id: "lv5",
+      num: 5,
+      badge: "B2",
+      title: "Modos oblicuos y Perfecto",
+      desc: "Subjuntivo y Optativo en vista de 4 columnas (Reading Greek) y sistema de Perfecto.",
+      req: 4,
+      tables: ["b5_pres_rg4", "b5_aor1_rg4", "b5_aor2_rg4", "b6_perf_act", "b6_perf_mp"]
+    },
+    {
+      id: "lv6",
+      num: 6,
+      badge: "C1",
+      title: "Maestría: verbos en -μι y lectura real",
+      desc: "δίδωμι, τίθημι, ἵστημι, ἀφίημι, δείκνυμι y las 6 partes principales.",
+      req: 4,
+      tables: ["b7_didwmi", "b7_tithhmi", "b7_afihmi_deik", "b8_partes"]
+    }
+  ];
+
+  window.CONJ_DATA = { BLOCKS, LEVELS, VERBS, TABLES };
 })();

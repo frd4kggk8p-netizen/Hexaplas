@@ -229,15 +229,18 @@
 
   // Estado persistente + SRS diario de conjugación
   const DEFAULT_STATE = {
-    tab: "ruta",        // ruta | practicar | hoy | verbos
-    block: "b1",
-    tableId: "b1_pres_act",
-    verbId: "pauw",
+    tab: "plan",        // plan | leccion | verbos
+    block: "birr",
+    tableId: "birr_eimi",
+    verbId: "eimi",
     inputMode: "pizarra", // pizarra | teclado | cuaderno
-    layer: 1,           // 1: prefijos/desinencias · 2: forma completa · 3: frases en contexto
+    layer: 1,           // 1: prefijos/desinencias · 2: forma completa
     strict: false,      // false = tolerante a acentos (recomendado al empezar)
     ghost: true,        // calco suave en pizarra
     showEs: true,       // traducción en ficha de contexto
+    dailyGoal: 2,       // ejercicios guiados en el plan de hoy (1, 2 o 3)
+    freeMode: false,    // false = niveles secuenciales con requisito; true = todos abiertos
+    openLevel: null,    // nivel expandido manualmente en el mapa
     cap: 10,            // tope diario de repasos
     srs: {},            // { [tableId]: { b, d, passes, lastAcc } }
     day: { k: 0, done: [] }
@@ -253,6 +256,7 @@
       const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
       if (raw && typeof raw === "object") {
         const st = Object.assign({}, DEFAULT_STATE, raw);
+        if (st.tab === "ruta" || st.tab === "hoy" || st.tab === "practicar") st.tab = "plan";
         const k = dayIndex();
         if (!st.day || st.day.k !== k) st.day = { k, done: [] };
         return st;
@@ -308,6 +312,74 @@
     };
   }
 
+  function levelProgress(st) {
+    const out = [];
+    (DATA.LEVELS || []).forEach((lv, idx) => {
+      const done = lv.tables.filter(tid => st.srs[tid] && st.srs[tid].passes > 0).length;
+      const total = lv.tables.length;
+      const prev = idx > 0 ? out[idx - 1] : null;
+      const unlocked = idx === 0 || Boolean(st.freeMode) || (prev && prev.done >= prev.req);
+      const nextTableId = lv.tables.find(tid => !(st.srs[tid] && st.srs[tid].passes > 0)) || lv.tables[0];
+      out.push({
+        ...lv,
+        done,
+        total,
+        unlocked,
+        completed: done >= total,
+        passedReq: done >= lv.req,
+        needFromPrev: prev ? Math.max(0, prev.req - prev.done) : 0,
+        nextTableId
+      });
+    });
+    return out;
+  }
+
+  function todayPlan(st) {
+    const levels = levelProgress(st);
+    const target = st.dailyGoal || 2;
+    const k = dayIndex();
+    const doneToday = (st.day && st.day.k === k ? st.day.done : []).length;
+    const due = dueTables(st);
+    // Nivel activo: el primer nivel desbloqueado aún no completado (o el último si ya completó todos)
+    const activeLevel = levels.find(l => l.unlocked && !l.completed) || levels[levels.length - 1];
+    // Si hay algún repaso vencido y aún queda espacio en el plan de hoy (priorizar 1 repaso antes de nueva lección)
+    const hasDue = due.queue.length > 0 && doneToday === 0;
+    let nextTableId = activeLevel.nextTableId;
+    let kind = "nueva";
+    let itemLevel = activeLevel;
+
+    if (hasDue) {
+      nextTableId = due.queue[0].id;
+      kind = "repaso";
+      itemLevel = levels.find(l => l.tables.includes(nextTableId)) || activeLevel;
+    } else if (activeLevel.completed) {
+      // Si ya completó todo el nivel activo, busca el primer ejercicio pendiente de cualquier nivel desbloqueado o refuerza uno existente
+      const pendingLv = levels.find(l => l.unlocked && l.done < l.total);
+      if (pendingLv) {
+        itemLevel = pendingLv;
+        nextTableId = pendingLv.nextTableId;
+      } else {
+        kind = "repaso";
+      }
+    }
+
+    const indexInLevel = Math.max(0, itemLevel.tables.indexOf(nextTableId)) + 1;
+    return {
+      doneToday,
+      target,
+      completedToday: doneToday >= target,
+      dueCount: due.queue.length,
+      activeLevel,
+      levels,
+      nextItem: {
+        tableId: nextTableId,
+        kind,
+        level: itemLevel,
+        indexInLevel
+      }
+    };
+  }
+
   window.CONJ_ENGINE = {
     toGreek,
     stripGreek,
@@ -317,6 +389,8 @@
     saveState,
     rateTable,
     dueTables,
+    levelProgress,
+    todayPlan,
     INT
   };
 })();

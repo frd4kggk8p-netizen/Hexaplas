@@ -1,4 +1,5 @@
-/* Conjugar GR — Interfaz de Ruta, Pizarra caligráfica, Teclado fonético, Cuaderno y Planas imprimibles */
+/* Conjugar GR — Experiencia guiada estilo Babbel/Busuu:
+   Plan de hoy con botón único + 6 niveles sucesivos con requisito de desbloqueo + lección en 3 pasos */
 (function () {
   const D = window.CONJ_DATA;
   const E = window.CONJ_ENGINE;
@@ -6,40 +7,41 @@
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const st = E.loadState();
 
-  // Estado efímero de sesión (no persistente)
+  // Estado efímero de sesión
   const RT = {
-    idx: 0,           // índice de celda activa en pizarra / cuaderno / drill
-    checked: false,   // si la celda/drill actual ya fue comprobada
-    lastGrade: null,  // último resultado de teclado en drill
+    step: 1,          // 1: Contexto · 2: Tabla · 3: Frases · 4: Completada
+    idx: 0,           // celda activa en pizarra
+    checked: false,   // si celda/frase actual ya fue comprobada
     results: {},      // { [rowIdx]: true|false }
     strokes: [],      // trazos actuales en pizarra
-    kbDone: false,    // si la tabla en modo teclado ya se corrigió
-    kbVals: {},       // { [rowIdx]: { pre, end, full } }
-    cuadRev: {},      // filas reveladas en modo cuaderno
+    kbDone: false,
+    kbVals: {},
+    cuadRev: {},
     drillIdx: 0,
     drillAns: "",
     drillRes: null,
     drillScore: [0, 0],
-    vq: ""            // búsqueda en pestaña Verbos
+    lastAcc: 100,
+    justUnlocked: null,
+    vq: ""
   };
 
   const getTable = id => D.TABLES.find(t => t.id === id) || D.TABLES[0];
 
-  function resetSession(keepDrill) {
+  function resetSession(step) {
+    RT.step = step || 1;
     RT.idx = 0;
     RT.checked = false;
-    RT.lastGrade = null;
     RT.results = {};
     RT.strokes = [];
     RT.kbDone = false;
     RT.kbVals = {};
     RT.cuadRev = {};
-    if (!keepDrill) {
-      RT.drillIdx = 0;
-      RT.drillAns = "";
-      RT.drillRes = null;
-      RT.drillScore = [0, 0];
-    }
+    RT.drillIdx = 0;
+    RT.drillAns = "";
+    RT.drillRes = null;
+    RT.drillScore = [0, 0];
+    RT.justUnlocked = null;
   }
 
   function colorParts(parts) {
@@ -53,7 +55,6 @@
   }
 
   function capa1TargetText(parts) {
-    // Lo que se escribe en Capa 1: prefijo (si existe) + sufijo+desinencia
     const [pre, , suf, end] = parts;
     return (pre ? pre + " · " : "") + (suf + end || "—");
   }
@@ -65,53 +66,113 @@
     return `${preSlot}<span class="cg-stem">${esc(stem)}</span>${endSlot}`;
   }
 
-  function renderSubnav() {
-    const due = E.dueTables(st);
-    const tabs = [
-      ["ruta", "Ruta"],
-      ["practicar", "Practicar"],
-      ["hoy", `Repaso hoy${due.queue.length ? ` (${due.queue.length})` : ""}`],
-      ["verbos", "Verbos"]
-    ];
-    return tabs.map(([k, label]) => `<button class="${st.tab === k ? "on" : ""}" data-cg-tab="${k}">${esc(label)}</button>`).join("");
+  function cgNav() {
+    const vCount = Object.keys(D.VERBS).length;
+    return [
+      ["plan", "Plan y niveles", st.tab !== "verbos"],
+      ["verbos", `Verbos (${vCount})`, st.tab === "verbos"]
+    ].map(([k, label, on]) => `<button class="${on ? "on" : ""}" data-cg-tab="${k}">${esc(label)}</button>`).join("");
   }
 
-  // ==================== PESTAÑA: RUTA ====================
-  function renderRuta() {
-    const doneCount = D.TABLES.filter(t => st.srs[t.id] && st.srs[t.id].passes > 0).length;
-    const cards = D.BLOCKS.map(b => {
-      const ts = D.TABLES.filter(t => t.block === b.id);
-      const bDone = ts.filter(t => st.srs[t.id] && st.srs[t.id].passes > 0).length;
-      return `<div class="cg-bcard ${b.irr ? "irr" : ""}">
-        <div class="cg-ctx-top">
-          <h3>${esc(b.num)}. ${esc(b.title)}</h3>
-          <span class="cg-badge">${bDone}/${ts.length}</span>
+  // ==================== VISTA PRINCIPAL: PLAN DE HOY + 6 NIVELES ====================
+  function renderPlan() {
+    const plan = E.todayPlan(st);
+    const ni = plan.nextItem;
+    const nextTable = getTable(ni.tableId);
+    const nextVerb = D.VERBS[nextTable.verbId];
+    const pctToday = Math.min(100, Math.round((plan.doneToday / plan.target) * 100));
+    const expandedId = st.openLevel || plan.activeLevel.id;
+
+    let ctaLabel = "▶ Empezar plan de hoy";
+    if (plan.doneToday > 0 && !plan.completedToday) {
+      ctaLabel = `▶ Continuar plan de hoy (${plan.doneToday}/${plan.target})`;
+    } else if (plan.completedToday) {
+      ctaLabel = "✓ Plan de hoy completado · Hacer lección extra";
+    }
+
+    const heroHtml = `<section class="cg-hero">
+      <div class="cg-hero-top">
+        <span class="cg-eyebrow">Nivel ${ni.level.num} (${esc(ni.level.badge)}) · ${esc(ni.level.title)}</span>
+        <span class="cg-badge">${ni.kind === "repaso" ? "Repaso incluido" : `Lección ${ni.indexInLevel}/${ni.level.total}`} · Hoy ${plan.doneToday}/${plan.target}</span>
+      </div>
+      <h2 class="cg-hero-title">${ni.kind === "repaso" ? "Repaso rápido: " : ""}${esc(nextTable.title)}</h2>
+      <p class="cg-hero-sub"><b>${esc(nextVerb.lemma)}</b> — ${esc(nextVerb.es)} · 3 pasos (~5 min: contexto, tabla en ${esc(st.inputMode)} y frases)</p>
+      <div class="cg-bar-track"><div class="cg-bar-fill" style="width:${pctToday}%"></div></div>
+      <button class="cg-cta" data-cg-open="${nextTable.id}">${esc(ctaLabel)}</button>
+      <div class="cg-hero-foot">
+        <span>Meta diaria: <button class="cg-linkbtn" data-cg-goal="1">${plan.target} ${plan.target === 1 ? "ejercicio" : "ejercicios"}/día</button> · Modo: <b>${esc(st.inputMode)}</b></span>
+        <span>${plan.dueCount ? `${plan.dueCount} repaso${plan.dueCount === 1 ? "" : "s"} para consolidar` : "Sin atrasos acumulados"}</span>
+      </div>
+    </section>`;
+
+    const levelsHtml = plan.levels.map((lv, idx) => {
+      const isActive = lv.id === plan.activeLevel.id && lv.unlocked && !lv.completed;
+      const isOpen = lv.unlocked && (lv.id === expandedId);
+      const nextLv = plan.levels[idx + 1];
+      const cls = `cg-lv ${!lv.unlocked ? "locked" : lv.completed ? "done" : isActive ? "active" : ""}`;
+      const icon = !lv.unlocked ? "🔒" : lv.completed ? "✓" : String(lv.num);
+      const pctReq = Math.min(100, Math.round((lv.done / lv.req) * 100));
+
+      let reqHtml = "";
+      if (!lv.unlocked) {
+        reqHtml = `<div class="cg-lv-req">
+          <span>🔒 Completa <b>${lv.needFromPrev}</b> ejercicio${lv.needFromPrev === 1 ? "" : "s"} más del Nivel ${lv.num - 1} para desbloquear este nivel.</span>
+        </div>`;
+      } else if (nextLv) {
+        reqHtml = `<div class="cg-lv-req">
+          <span>${lv.passedReq
+            ? `✓ Requisito cumplido (${lv.done}/${lv.req}) · <b>Nivel ${nextLv.num} desbloqueado</b>`
+            : `Para desbloquear el Nivel ${nextLv.num}: <b>${lv.done}/${lv.req}</b> ejercicios necesarios`}</span>
+          <div class="cg-bar-track" style="width:140px;margin:0"><div class="cg-bar-fill" style="width:${pctReq}%"></div></div>
+        </div>`;
+      }
+
+      const bodyHtml = isOpen ? `<div class="cg-lv-body">
+        ${lv.tables.map((tid, tIdx) => {
+          const t = getTable(tid);
+          const v = D.VERBS[t.verbId];
+          const p = st.srs[tid];
+          const isDone = p && p.passes > 0;
+          const isNext = tid === lv.nextTableId && !isDone;
+          return `<button class="cg-step-row ${isDone ? "ok" : isNext ? "next" : ""}" data-cg-open="${tid}">
+            <span class="cg-step-idx">${isDone ? "✓" : tIdx + 1}</span>
+            <span class="cg-step-info">
+              <div class="cg-step-title">${esc(t.title)}</div>
+              <div class="cg-step-sub">${esc(v.lemma)} · ${esc(v.es)}</div>
+            </span>
+            <span class="cg-badge">${isDone ? (p.lastAcc != null ? p.lastAcc + "%" : "Hecho") : isNext ? "Siguiente" : "Abrir"}</span>
+          </button>`;
+        }).join("")}
+      </div>` : "";
+
+      return `<div class="${cls}">
+        <div class="cg-lv-head" ${lv.unlocked ? `data-cg-exp="${lv.id}"` : ""}>
+          <div class="cg-lv-num">${icon}</div>
+          <div class="cg-lv-meta">
+            <div class="cg-lv-title">Nivel ${lv.num} · ${esc(lv.title)} <span class="cg-badge">${esc(lv.badge)}</span></div>
+            <div class="cg-lv-desc">${esc(lv.desc)}</div>
+          </div>
+          <div class="cg-lv-stat"><b>${lv.done}/${lv.total}</b><br>${!lv.unlocked ? "Bloqueado" : lv.completed ? "Completado" : isOpen ? "Ocultar ▴" : "Ver ▾"}</div>
         </div>
-        <div class="cg-bmeta">${esc(b.rg)} · ${esc(b.desc)}</div>
-        <div class="cg-tlist">
-          ${ts.map(t => {
-            const p = st.srs[t.id];
-            const mark = p && p.passes ? `✓ ${p.lastAcc != null ? p.lastAcc + "%" : ""}` : "Nuevo";
-            return `<button class="cg-tbtn" data-cg-open="${t.id}">
-              <span>${esc(t.title)}</span>
-              <span class="cg-rg">${esc(mark)}</span>
-            </button>`;
-          }).join("")}
-        </div>
+        ${reqHtml}
+        ${bodyHtml}
       </div>`;
     }).join("");
 
-    return `<div class="cg-ctx">
-      <div class="cg-ctx-top">
-        <strong style="font:700 1.15rem var(--serif)">Progresión ordenada de conjugación (Reading Greek §367–389)</strong>
-        <span class="cg-badge">${doneCount}/${D.TABLES.length} tablas practicadas</span>
+    return `<div class="cg-shell">
+      ${heroHtml}
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin:4px 2px 6px">
+        <strong style="font:700 1.05rem var(--serif)">Ruta de niveles</strong>
+        <span class="mut" style="font-size:.82rem">Cada nivel desbloquea el siguiente al cumplir su mínimo</span>
       </div>
-      <p class="mut" style="margin:6px 0 0">Avanza bloque por bloque o empieza directamente por <b>★ Irregulares esenciales</b> (<i>εἰμί, φημί, οἶδα, εἶμι, ἔχω, ἦλθον</i>). En cada tabla ves 2–3 frases en contexto antes de escribir.</p>
-    </div>
-    <div class="cg-grid">${cards}</div>`;
+      <div class="cg-path">${levelsHtml}</div>
+      <p class="mut" style="text-align:center;font-size:.82rem;margin-top:12px">
+        <button class="cg-linkbtn" data-cg-toggle="freeMode">${st.freeMode ? "Volver a bloqueo secuencial por niveles" : "Modo libre: desbloquear todos los niveles sin esperar"}</button>
+      </p>
+    </div>`;
   }
 
-  // ==================== PESTAÑA: VERBOS ====================
+  // ==================== VISTA: VERBOS ====================
   function renderVerbos() {
     const q = E.stripGreek(RT.vq || "");
     const list = Object.values(D.VERBS).filter(v => {
@@ -121,7 +182,7 @@
     });
     return `<div class="bar">
       <input type="search" id="cg-vq" placeholder="Buscar verbo griego o significado…" value="${esc(RT.vq)}">
-      <span class="mut">${list.length} verbos con frases reales</span>
+      <span class="mut">${list.length} verbos con 3 frases cada uno</span>
     </div>
     <div class="cg-vlist">${list.map(v => `
       <div class="cg-vcard">
@@ -137,40 +198,9 @@
     </div>`;
   }
 
-  // ==================== PESTAÑA: REPASO HOY ====================
-  function renderHoy() {
-    const due = E.dueTables(st);
-    const bar = `<div class="cg-ctrl">
-      <span><b>Repaso diario de conjugación</b> · completadas hoy: ${due.doneCount}/${due.cap}</span>
-      <label>Tope/día <select id="cg-cap">${[10, 20, 30].map(n => `<option value="${n}" ${st.cap === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-      ${due.totalDue > due.queue.length ? `<span class="mut">${due.totalDue - due.queue.length} atrasadas esperan turno sin acumularse</span>` : ""}
-    </div>`;
-
-    if (!due.queue.length) {
-      const nextNew = D.TABLES.find(t => !st.srs[t.id]) || D.TABLES[0];
-      return bar + `<div class="cg-summary">
-        <p class="big" style="margin:8px 0">Repaso de hoy al día ✓</p>
-        <p class="mut">No hay tablas vencidas pendientes dentro del tope de ${due.cap}/día.</p>
-        <div class="rate">
-          <button class="on" data-cg-open="${nextNew.id}">Practicar siguiente: ${esc(nextNew.title)}</button>
-          <button data-cg-tab="ruta">Ver ruta completa</button>
-        </div>
-      </div>`;
-    }
-    return bar + `<div class="cg-grid">${due.queue.map(t => {
-      const p = st.srs[t.id];
-      return `<div class="cg-bcard">
-        <h3>${esc(t.title)}</h3>
-        <div class="cg-bmeta">${esc(t.rgRef)} · Caja ${p.b} · Última precisión: ${p.lastAcc != null ? p.lastAcc + "%" : "—"}</div>
-        <button class="on" data-cg-open="${t.id}">Repasar ahora</button>
-      </div>`;
-    }).join("")}</div>`;
-  }
-
-  // ==================== RENDER DE TABLAS (SIMPLE O RG 4 COLUMNAS) ====================
+  // ==================== RENDER DE TABLAS ====================
   function renderTableHtml(table, rows, activeIdx, mode) {
     if (table.kind === "rg4") {
-      // Agrupar filas por persona (1s., 2s., 3s., 1pl., 2pl., 3pl.) en columnas ind, imp, opt, subj
       const persons = [];
       rows.forEach((r, idx) => {
         let p = persons.find(x => x.p === r.p);
@@ -184,8 +214,7 @@
           <td class="cg-p">${esc(pr.p)}</td>
           ${cols.map(([ck]) => {
             const cell = pr.cells[ck];
-            if (!cell) return `<td class="mut">—</td>`;
-            return renderCellTd(table, cell.r, cell.idx, activeIdx, mode, true);
+            return cell ? renderCellTd(table, cell.r, cell.idx, activeIdx, mode, true) : `<td class="mut">—</td>`;
           }).join("")}
         </tr>`).join("")}
       </table></div>`;
@@ -222,20 +251,12 @@
     }
 
     if (mode === "cuaderno") {
-      const rev = RT.cuadRev[idx];
-      if (rev) {
-        return `<td ${click}>${colorParts(r.parts)}</td>`;
-      }
+      if (RT.cuadRev[idx]) return `<td ${click}>${colorParts(r.parts)}</td>`;
       return `<td ${click}>${st.layer === 1 ? capa1ClueHtml(r.parts, table.hasPre) : `<span class="cg-slot" style="min-width:84px">?</span>`}</td>`;
     }
 
-    // Modo pizarra
-    if (res !== undefined || idx < activeIdx) {
-      return `<td ${click}>${colorParts(r.parts)}</td>`;
-    }
-    if (idx === activeIdx) {
-      return `<td ${click}>${st.layer === 1 ? capa1ClueHtml(r.parts, table.hasPre) : `<span class="cg-slot" style="min-width:74px">✎</span>`}</td>`;
-    }
+    if (res !== undefined || idx < activeIdx) return `<td ${click}>${colorParts(r.parts)}</td>`;
+    if (idx === activeIdx) return `<td ${click}>${st.layer === 1 ? capa1ClueHtml(r.parts, table.hasPre) : `<span class="cg-slot" style="min-width:74px">✎</span>`}</td>`;
     return `<td ${click}><span class="mut">${st.layer === 1 ? capa1ClueHtml(r.parts, table.hasPre) : "______"}</span></td>`;
   }
 
@@ -261,93 +282,111 @@
     </div>`;
   }
 
-  // ==================== ÁREA DE TRABAJO: PIZARRA / TECLADO / CUADERNO / CAPA 3 ====================
-  function renderWorkspace() {
+  // ==================== LECCIÓN GUIADA EN 3 PASOS ====================
+  function renderLesson() {
     const table = getTable(st.tableId);
     const activeVerbId = (table.altVerbs && table.altVerbs.includes(st.verbId)) ? st.verbId : table.verbId;
     const { verb, rows } = E.instantiateTable(table, activeVerbId);
     const verbChoices = [table.verbId].concat(table.altVerbs || []);
-    const srsInfo = st.srs[table.id];
+    const lv = (D.LEVELS || []).find(l => l.tables.includes(table.id));
 
-    // 1. Ficha semántica en contexto (siempre visible antes/durante la práctica)
-    const ctxHtml = `<div class="cg-ctx">
-      <div class="cg-ctx-top">
-        <div><span class="cg-lemma">${esc(verb.lemma)}</span> · <b>${esc(verb.es)}</b></div>
-        <button data-cg-toggle="showEs" style="padding:3px 9px;font-size:.82rem">${st.showEs ? "Ocultar traducción" : "Mostrar traducción"}</button>
+    const stepsMeta = [
+      [1, "1. Contexto"],
+      [2, "2. Tabla"],
+      [3, "3. Frases"]
+    ];
+    const topBar = `<div class="cg-ltop">
+      <button data-cg-tab="plan">← Plan</button>
+      <div class="cg-stepper">
+        ${stepsMeta.map(([n, lbl]) => `<button class="cg-sp ${RT.step === n ? "on" : RT.step > n ? "done" : ""}" data-cg-step="${n}">${esc(lbl)}</button>`).join("")}
       </div>
-      <div class="cg-parts">${esc(verb.parts)} · <span class="mut">${esc(verb.pie)}</span></div>
-      <ul class="cg-exs">
-        ${verb.ctx.map(x => `<li class="cg-ex">${esc(x.gr)}${st.showEs ? `<span class="cg-es">${esc(x.es)}</span>` : ""}</li>`).join("")}
-      </ul>
-    </div>`;
-
-    // 2. Píldora morfológica colapsable
-    const ruleHtml = `<details class="cg-rule">
-      <summary>${esc(table.title)} <span class="mut">(${esc(table.rgRef)}${srsInfo ? ` · Caja ${srsInfo.b}` : ""})</span></summary>
-      <div class="cg-formula">${esc(table.formula)}</div>
-      <div>${esc(table.notes)}</div>
-      <div class="cg-legend">
-        <span class="cg-pre">Prefijo (aumento/redup.)</span>
-        <span class="cg-stem">Raíz / tema</span>
-        <span class="cg-suf">Sufijo temporal/modal</span>
-        <span class="cg-end">Desinencia personal</span>
+      <div style="display:flex;gap:6px;align-items:center">
+        <div class="seg">
+          <button class="${st.inputMode === "pizarra" ? "on" : ""}" data-cg-mode="pizarra">Pizarra</button>
+          <button class="${st.inputMode === "teclado" ? "on" : ""}" data-cg-mode="teclado">Teclado</button>
+          <button class="${st.inputMode === "cuaderno" ? "on" : ""}" data-cg-mode="cuaderno">Cuaderno</button>
+        </div>
+        <details class="cg-opts">
+          <summary>⚙</summary>
+          <div class="cg-opts-pop">
+            <label>Dificultad tabla
+              <select id="cg-layer-sel">
+                <option value="1" ${st.layer === 1 ? "selected" : ""}>Capa 1 · Prefijo y desinencia</option>
+                <option value="2" ${st.layer === 2 ? "selected" : ""}>Capa 2 · Forma completa</option>
+              </select>
+            </label>
+            ${verbChoices.length > 1 ? `<label>Verbo de práctica
+              <select id="cg-verb-sel">${verbChoices.map(vid => `<option value="${vid}" ${vid === verb.id ? "selected" : ""}>${esc(D.VERBS[vid].lemma)}</option>`).join("")}</select>
+            </label>` : ""}
+            <button data-cg-toggle="strict">${st.strict ? "Acentos: estricto" : "Acentos: tolerante"}</button>
+            <button data-cg-print="1">Imprimir hoja de planas</button>
+          </div>
+        </details>
       </div>
-    </details>`;
-
-    // 3. Barra de controles
-    const ctrlHtml = `<div class="cg-ctrl">
-      <label>Tabla <select id="cg-tbl-sel">${D.TABLES.map(t => `<option value="${t.id}" ${t.id === table.id ? "selected" : ""}>${esc(t.title)}</option>`).join("")}</select></label>
-      ${verbChoices.length > 1 ? `<label>Verbo <select id="cg-verb-sel">${verbChoices.map(vid => `<option value="${vid}" ${vid === verb.id ? "selected" : ""}>${esc(D.VERBS[vid].lemma)}</option>`).join("")}</select></label><button data-cg-rotate="1">Otro verbo ↻</button>` : ""}
-      <div class="seg">
-        <button class="${st.layer === 1 ? "on" : ""}" data-cg-layer="1">1 · Pref/Des</button>
-        <button class="${st.layer === 2 ? "on" : ""}" data-cg-layer="2">2 · Completa</button>
-        <button class="${st.layer === 3 ? "on" : ""}" data-cg-layer="3">3 · Frases</button>
-      </div>
-      <div class="seg">
-        <button class="${st.inputMode === "pizarra" ? "on" : ""}" data-cg-mode="pizarra">Pizarra</button>
-        <button class="${st.inputMode === "teclado" ? "on" : ""}" data-cg-mode="teclado">Teclado</button>
-        <button class="${st.inputMode === "cuaderno" ? "on" : ""}" data-cg-mode="cuaderno">Cuaderno</button>
-      </div>
-      <button data-cg-toggle="strict">${st.strict ? "Acentos: estricto" : "Acentos: tolerante"}</button>
-      <button data-cg-print="1">Imprimir planas</button>
     </div>`;
 
     let body = "";
-    if (st.layer === 3) {
+    if (RT.step === 1) {
+      body = `<div class="cg-intro-card">
+        <div class="cg-hero-top">
+          <span class="cg-eyebrow">${lv ? `Nivel ${lv.num} · ${esc(lv.title)}` : esc(table.rgRef)}</span>
+          <span class="cg-badge">${esc(table.rgRef)}</span>
+        </div>
+        <h2 class="cg-hero-title" style="margin-bottom:10px">${esc(table.title)}</h2>
+        <div class="cg-ctx" style="margin:8px 0 12px">
+          <div class="cg-ctx-top">
+            <div><span class="cg-lemma">${esc(verb.lemma)}</span> · <b>${esc(verb.es)}</b></div>
+            <button data-cg-toggle="showEs" style="padding:3px 9px;font-size:.82rem">${st.showEs ? "Ocultar traducción" : "Mostrar traducción"}</button>
+          </div>
+          <div class="cg-parts">${esc(verb.parts)} · <span class="mut">${esc(verb.pie)}</span></div>
+          <ul class="cg-exs">
+            ${verb.ctx.map(x => `<li class="cg-ex">${esc(x.gr)}${st.showEs ? `<span class="cg-es">${esc(x.es)}</span>` : ""}</li>`).join("")}
+          </ul>
+        </div>
+        <div class="cg-rule">
+          <div class="cg-formula">${esc(table.formula)}</div>
+          <div>${esc(table.notes)}</div>
+          <div class="cg-legend">
+            <span class="cg-pre">Prefijo</span>
+            <span class="cg-stem">Raíz</span>
+            <span class="cg-suf">Sufijo</span>
+            <span class="cg-end">Desinencia</span>
+          </div>
+        </div>
+        <button class="cg-cta" style="margin-top:14px" data-cg-step="2">Empezar tabla (${esc(st.inputMode)}) →</button>
+      </div>`;
+    } else if (RT.step === 2) {
+      const miniHead = `<div class="cg-ctx" style="padding:10px 14px;margin:0 0 10px">
+        <div class="cg-ctx-top">
+          <span><b class="cg-lemma" style="font-size:1.15rem">${esc(verb.lemma)}</b> · ${esc(verb.es)}</span>
+          ${verbChoices.length > 1 ? `<button data-cg-rotate="1" style="padding:4px 10px;font-size:.84rem">Otro verbo ↻</button>` : ""}
+        </div>
+      </div>`;
+      if (st.inputMode === "pizarra") body = miniHead + renderPizarraBody(table, verb, rows);
+      else if (st.inputMode === "teclado") body = miniHead + renderTecladoBody(table, verb, rows);
+      else body = miniHead + renderCuadernoBody(table, verb, rows);
+
+      if (table.extras && table.extras.length) {
+        body += `<details class="cg-rule" style="margin-top:10px"><summary>Formas nominales y otros modos</summary><div style="margin-top:6px">${table.extras.map(x => `<div><span class="mut">${esc(x.k)}:</span> <span style="font-family:var(--serif);font-size:1.05rem">${esc(x.v)}</span></div>`).join("")}</div></details>`;
+      }
+    } else if (RT.step === 3) {
       body = renderDrills(table);
-    } else if (st.inputMode === "pizarra") {
-      body = renderPizarraBody(table, verb, rows);
-    } else if (st.inputMode === "teclado") {
-      body = renderTecladoBody(table, verb, rows);
     } else {
-      body = renderCuadernoBody(table, verb, rows);
+      body = renderStep4Summary(table);
     }
 
-    const extrasHtml = table.extras && table.extras.length && st.layer !== 3
-      ? `<div class="cg-rule" style="margin-top:10px"><b>Formas nominales y otros modos:</b><div style="margin-top:4px">${table.extras.map(x => `<div><span class="mut">${esc(x.k)}:</span> <span style="font-family:var(--serif);font-size:1.08rem">${esc(x.v)}</span></div>`).join("")}</div></div>`
-      : "";
-
-    return ctxHtml + ruleHtml + ctrlHtml + body + extrasHtml + renderPrintSheet(table, verb, rows);
+    return `<div class="cg-lesson">${topBar}${body}</div>${renderPrintSheet(table, verb, rows)}`;
   }
 
-  function renderSummary(table, acc) {
+  function renderTableDoneCard(table, acc) {
     const hasAlt = table.altVerbs && table.altVerbs.length > 0;
-    const tIdx = D.TABLES.findIndex(t => t.id === table.id);
-    const nextT = D.TABLES[tIdx + 1];
     return `<div class="cg-summary">
       <p class="big" style="margin:6px 0">Tabla completada · ${acc}%</p>
-      <p class="mut">Registra esta pasada en el repaso espaciado o repite para consolidar:</p>
-      <div class="rate">
-        <button data-cg-rate="0">Otra vez</button>
-        <button data-cg-rate="1">Difícil</button>
-        <button class="on" data-cg-rate="2">Bien (siguiente repaso)</button>
-        <button data-cg-rate="3">Fácil</button>
-      </div>
-      <div class="rate" style="margin-top:10px">
-        <button data-cg-repeat="same">Repetir (mismo verbo)</button>
-        ${hasAlt ? `<button data-cg-repeat="other">Repetir (otro verbo ↻)</button>` : ""}
-        <button class="on" data-cg-layer="3">Pasar a frases en contexto →</button>
-        ${nextT ? `<button data-cg-open="${nextT.id}">Siguiente tabla →</button>` : ""}
+      <p class="mut">Ahora fija las desinencias aplicándolas en 3 frases reales.</p>
+      <button class="cg-cta" style="margin:8px 0" data-cg-step="3">Continuar a Paso 3: Frases en contexto →</button>
+      <div class="rate" style="margin-top:8px">
+        <button data-cg-repeat="same">Repetir tabla</button>
+        ${hasAlt ? `<button data-cg-repeat="other">Repetir con otro verbo ↻</button>` : ""}
       </div>
     </div>`;
   }
@@ -355,18 +394,14 @@
   function renderPizarraBody(table, verb, rows) {
     const done = RT.idx >= rows.length;
     const tblHtml = renderTableHtml(table, rows, RT.idx, "pizarra");
-
     if (done) {
       const okCount = Object.values(RT.results).filter(Boolean).length;
       const acc = rows.length ? Math.round((okCount / rows.length) * 100) : 100;
-      return `<div class="cg-work">${tblHtml}<div>${renderSummary(table, acc)}</div></div>`;
+      return `<div class="cg-work">${tblHtml}<div>${renderTableDoneCard(table, acc)}</div></div>`;
     }
-
     const r = rows[RT.idx];
     const targetTxt = st.layer === 1 ? capa1TargetText(r.parts) : r.full;
-    const clueHtml = st.layer === 1
-      ? capa1ClueHtml(r.parts, table.hasPre)
-      : `<span class="mut">Escribe la forma completa</span>`;
+    const clueHtml = st.layer === 1 ? capa1ClueHtml(r.parts, table.hasPre) : `<span class="mut">Escribe la forma completa</span>`;
 
     const padHtml = `<div class="cg-pad-wrap">
       <div class="cg-prompt-head">
@@ -393,7 +428,6 @@
         </div>
       </div>` : ""}
     </div>`;
-
     return `<div class="cg-work">${tblHtml}${padHtml}</div>`;
   }
 
@@ -404,9 +438,9 @@
     const bar = `<div class="bar">
       <button class="on" data-cg-kb="check">Comprobar tabla</button>
       <button data-cg-repeat="same">Limpiar</button>
-      <span class="mut">Teclado fonético: <code>a-z</code> → griego (<code>h=η, w=ω, q=θ, f=φ, c=χ, x=ξ</code>; <code>/ = ( ) |</code> para acentos/espíritus; acentos opcionales salvo en modo estricto).</span>
+      <span class="mut">Fonético: <code>a-z</code> → griego (<code>h=η, w=ω, q=θ, f=φ, c=χ, x=ξ</code>; acentos opcionales).</span>
     </div>`;
-    return tblHtml + bar + (RT.kbDone ? renderSummary(table, acc) : "");
+    return tblHtml + bar + (RT.kbDone ? renderTableDoneCard(table, acc) : "");
   }
 
   function renderCuadernoBody(table, verb, rows) {
@@ -415,22 +449,9 @@
     const done = revCount >= rows.length;
     const okCount = Object.values(RT.results).filter(Boolean).length;
     const acc = revCount ? Math.round((okCount / revCount) * 100) : 100;
-
     const nextIdx = rows.findIndex((_, i) => !RT.cuadRev[i]);
-    const bar = !done
-      ? `<div class="cg-pad-wrap" style="margin-top:10px">
-          <div class="cg-prompt-head">
-            <span><b>Escribe en tu papel la fila ${nextIdx + 1} (${esc(rows[nextIdx].p)} — ${esc(rows[nextIdx].gloss)})</b></span>
-            <span class="mut">${revCount}/${rows.length}</span>
-          </div>
-          <div class="rate">
-            <button class="on" data-cg-cuad="reveal:${nextIdx}">Revelar y comparar (Espacio)</button>
-          </div>
-        </div>`
-      : renderSummary(table, acc);
-
-    // Si hay filas reveladas pendientes de marcar ✓/✕
     const lastRev = Object.keys(RT.cuadRev).map(Number).filter(i => RT.results[i] === undefined).pop();
+
     const markBar = lastRev !== undefined
       ? `<div class="cg-target-box">
           <div class="cg-target-word">${colorParts(rows[lastRev].parts)}</div>
@@ -438,20 +459,22 @@
             <button data-cg-cuad="no:${lastRev}">Fallé / Repasar</button>
             <button class="on" data-cg-cuad="ok:${lastRev}">Acierto ✓</button>
           </div>
+        </div>` : "";
+    const bar = !done
+      ? `<div class="cg-pad-wrap" style="margin-top:10px">
+          <div class="cg-prompt-head">
+            <span><b>Escribe en papel la fila ${nextIdx + 1} (${esc(rows[nextIdx].p)} — ${esc(rows[nextIdx].gloss)})</b></span>
+            <span class="mut">${revCount}/${rows.length}</span>
+          </div>
+          <div class="rate"><button class="on" data-cg-cuad="reveal:${nextIdx}">Revelar y comparar (Espacio)</button></div>
         </div>`
-      : "";
-
+      : renderTableDoneCard(table, acc);
     return tblHtml + markBar + bar;
   }
 
-  // ==================== CAPA 3: FRASES EN CONTEXTO ====================
   function renderDrills(table) {
     const drills = table.drills || [];
-    if (!drills.length) return `<div class="empty">Sin frases configuradas.</div>`;
-    if (RT.drillIdx >= drills.length) {
-      const acc = drills.length ? Math.round((RT.drillScore[0] / drills.length) * 100) : 100;
-      return renderSummary(table, acc);
-    }
+    if (!drills.length) return renderStep4Summary(table);
     const d = drills[RT.drillIdx];
     const mode = st.inputMode;
     let inputUi = "";
@@ -484,22 +507,20 @@
         <button class="on" style="margin-top:6px" data-cg-dnext="${RT.drillRes.ok ? 1 : 0}">Siguiente frase →</button>
       </div>` : ""}`;
     } else {
-      inputUi = `<div class="rate">
-        ${!RT.checked ? `<button class="on" data-cg-pad="check">Revelar respuesta (Espacio)</button>` : ""}
-      </div>
+      inputUi = `<div class="rate">${!RT.checked ? `<button class="on" data-cg-pad="check">Revelar respuesta (Espacio)</button>` : ""}</div>
       ${RT.checked ? `<div class="cg-target-box">
         <div class="cg-target-word">${esc(d.ans)}</div>
         <div class="rate"><button data-cg-dnext="0">Fallé</button><button class="on" data-cg-dnext="1">Acerté ✓</button></div>
       </div>` : ""}`;
     }
 
-    return `<div class="cg-drill">
+    return `<div class="cg-intro-card" style="max-width:740px">
       <div class="cg-prompt-head">
-        <b>Output forzado en contexto</b>
+        <b>Paso 3 · Output forzado en contexto</b>
         <span class="mut">Frase ${RT.drillIdx + 1}/${drills.length}</span>
       </div>
       <div class="cg-drill-sent">${esc(d.pre)} <span class="cg-slot" style="min-width:95px">______</span> ${esc(d.post)}</div>
-      <div style="margin-bottom:10px">
+      <div style="margin-bottom:12px">
         <span class="cg-drill-cue">${esc(d.lemma)} · ${esc(d.cue)}</span>
         <span class="mut">${esc(d.es)}</span>
       </div>
@@ -507,7 +528,35 @@
     </div>`;
   }
 
-  // ==================== PIZARRA CALIGRÁFICA (CANVAS PAUTA 4 LÍNEAS) ====================
+  function renderStep4Summary(table) {
+    const plan = E.todayPlan(st);
+    const lv = plan.levels.find(l => l.tables.includes(table.id)) || plan.activeLevel;
+    const nextLv = plan.levels.find(l => l.num === lv.num + 1);
+    const hasAlt = table.altVerbs && table.altVerbs.length > 0;
+    const pctToday = Math.min(100, Math.round((plan.doneToday / plan.target) * 100));
+
+    return `<div class="cg-intro-card" style="text-align:center">
+      <div class="cg-eyebrow">¡Lección completada!</div>
+      <h2 class="cg-hero-title" style="margin:6px 0">${esc(table.title)}</h2>
+      <p style="font-size:1.1rem;margin:4px 0">Precisión global: <b>${RT.lastAcc}%</b></p>
+      ${RT.justUnlocked ? `<div class="cg-target-box" style="margin:10px 0"><b>🎉 ¡Has desbloqueado el Nivel ${RT.justUnlocked.num}: ${esc(RT.justUnlocked.title)}!</b></div>` : ""}
+      <div style="margin:12px 0;text-align:left">
+        <div style="display:flex;justify-content:space-between;font-size:.86rem"><span>Plan de hoy</span><b>${plan.doneToday}/${plan.target}</b></div>
+        <div class="cg-bar-track"><div class="cg-bar-fill" style="width:${pctToday}%"></div></div>
+        ${nextLv ? `<div class="mut" style="font-size:.84rem">${lv.passedReq ? `✓ Requisito del Nivel ${lv.num} completado (${lv.done}/${lv.req})` : `Progreso hacia Nivel ${nextLv.num}: ${lv.done}/${lv.req} ejercicios`}</div>` : ""}
+      </div>
+      ${!plan.completedToday
+        ? `<button class="cg-cta" data-cg-open="${plan.nextItem.tableId}">▶ Siguiente ejercicio del plan (${plan.doneToday}/${plan.target})</button>`
+        : `<button class="cg-cta" data-cg-tab="plan">✓ Plan de hoy completado · Volver al inicio</button>`}
+      <div class="rate" style="margin-top:12px">
+        ${hasAlt ? `<button data-cg-repeat="other">Practicar con otro verbo ↻</button>` : ""}
+        <button data-cg-tab="plan">Ver ruta de niveles</button>
+        <button data-cg-print="1">Imprimir planas</button>
+      </div>
+    </div>`;
+  }
+
+  // ==================== PIZARRA CALIGRÁFICA (CANVAS 4 LÍNEAS) ====================
   function drawStaffAndStrokes(canvas, showAnswerOverlay) {
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -521,14 +570,12 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // Leer colores del tema actual
     const cs = getComputedStyle(document.documentElement);
     const ink = cs.getPropertyValue("--ink").trim() || "#1c2740";
     const lineCol = cs.getPropertyValue("--ln").trim() || "#d3dae3";
     const ac = cs.getPropertyValue("--ac").trim() || "#1d6f68";
     const bad = cs.getPropertyValue("--grc").trim() || "#8c2f39";
 
-    // Pauta griega de 4 líneas (ascendente, cuerpo, línea base, descendente)
     const ys = [40, 82, 128, 166];
     ys.forEach((y, i) => {
       ctx.beginPath();
@@ -543,7 +590,6 @@
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // Calco suave o superposición de comprobación
     const target = canvas.dataset.target || "";
     if (target && (st.ghost || showAnswerOverlay)) {
       ctx.save();
@@ -556,7 +602,6 @@
       ctx.restore();
     }
 
-    // Trazos del usuario
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.strokeStyle = ink;
@@ -606,15 +651,31 @@
   }
 
   function cgRender() {
-    if (st.tab === "ruta") return renderRuta();
-    if (st.tab === "hoy") return renderHoy();
     if (st.tab === "verbos") return renderVerbos();
-    return renderWorkspace();
+    if (st.tab === "leccion") return renderLesson();
+    return renderPlan();
   }
 
-  // ==================== EVENTOS DELEGADOS (SOLO CUANDO S.sec === "cg") ====================
   function redraw() {
     if (typeof window.go === "function") window.go();
+  }
+
+  function finishLessonAndScore(table) {
+    const tblVals = Object.values(RT.results);
+    const tblOk = tblVals.filter(Boolean).length;
+    const drTot = RT.drillScore[1] || 0;
+    const drOk = RT.drillScore[0] || 0;
+    const tot = tblVals.length + drTot;
+    const acc = tot ? Math.round(((tblOk + drOk) / tot) * 100) : 100;
+    RT.lastAcc = acc;
+
+    const before = E.levelProgress(st).filter(l => l.unlocked).map(l => l.id);
+    const grade = acc >= 85 ? 3 : acc >= 60 ? 2 : 1;
+    E.rateTable(st, table.id, grade, acc);
+    const after = E.levelProgress(st);
+    const newly = after.find(l => l.unlocked && !before.includes(l.id));
+    RT.justUnlocked = newly || null;
+    RT.step = 4;
   }
 
   function checkKeyboardTable() {
@@ -641,7 +702,7 @@
 
   document.addEventListener("click", ev => {
     if (typeof S === "undefined" || S.sec !== "cg") return;
-    const el = ev.target.closest("[data-cg-tab],[data-cg-open],[data-cg-layer],[data-cg-mode],[data-cg-toggle],[data-cg-rotate],[data-cg-print],[data-cg-jump],[data-cg-pad],[data-cg-cell],[data-cg-rate],[data-cg-repeat],[data-cg-kb],[data-cg-cuad],[data-cg-dcheck],[data-cg-dnext]");
+    const el = ev.target.closest("[data-cg-tab],[data-cg-open],[data-cg-exp],[data-cg-goal],[data-cg-step],[data-cg-mode],[data-cg-toggle],[data-cg-rotate],[data-cg-print],[data-cg-jump],[data-cg-pad],[data-cg-cell],[data-cg-repeat],[data-cg-kb],[data-cg-cuad],[data-cg-dcheck],[data-cg-dnext]");
     if (!el) return;
     const d = el.dataset;
 
@@ -654,15 +715,28 @@
       st.tableId = t.id;
       st.block = t.block;
       st.verbId = t.verbId;
-      st.tab = "practicar";
-      if (st.layer === 3) st.layer = 1;
-      resetSession();
+      st.tab = "leccion";
+      resetSession(1);
       E.saveState(st);
       redraw();
-    } else if (d.cgLayer) {
-      st.layer = +d.cgLayer;
-      resetSession(true);
+    } else if (d.cgExp) {
+      st.openLevel = st.openLevel === d.cgExp ? "__none__" : d.cgExp;
       E.saveState(st);
+      redraw();
+    } else if (d.cgGoal) {
+      st.dailyGoal = st.dailyGoal === 1 ? 2 : st.dailyGoal === 2 ? 3 : 1;
+      E.saveState(st);
+      redraw();
+    } else if (d.cgStep) {
+      RT.step = +d.cgStep;
+      RT.checked = false;
+      RT.strokes = [];
+      if (RT.step === 3) {
+        RT.drillIdx = 0;
+        RT.drillAns = "";
+        RT.drillRes = null;
+        RT.drillScore = [0, 0];
+      }
       redraw();
     } else if (d.cgMode) {
       st.inputMode = d.cgMode;
@@ -683,13 +757,13 @@
       const list = [t.verbId].concat(t.altVerbs || []);
       const cur = list.indexOf(st.verbId);
       st.verbId = list[(cur + 1) % list.length];
-      resetSession();
+      resetSession(2);
       E.saveState(st);
       redraw();
     } else if (d.cgPrint) {
       window.print();
     } else if (d.cgJump !== undefined) {
-      if (st.inputMode === "pizarra") {
+      if (st.inputMode === "pizarra" && RT.step === 2) {
         RT.idx = +d.cgJump;
         RT.checked = false;
         RT.strokes = [];
@@ -701,8 +775,7 @@
       else if (d.cgPad === "undo") { RT.strokes.pop(); if (cv) drawStaffAndStrokes(cv, RT.checked); }
       else if (d.cgPad === "check") { RT.checked = true; redraw(); }
     } else if (d.cgCell !== undefined) {
-      const g = +d.cgCell;
-      RT.results[RT.idx] = g > 0;
+      RT.results[RT.idx] = +d.cgCell > 0;
       RT.idx++;
       RT.checked = false;
       RT.strokes = [];
@@ -714,17 +787,9 @@
         const cur = list.indexOf(st.verbId);
         st.verbId = list[(cur + 1) % list.length];
       }
-      resetSession();
+      resetSession(2);
       E.saveState(st);
       redraw();
-    } else if (d.cgRate !== undefined) {
-      const t = getTable(st.tableId);
-      const tot = Object.keys(RT.results).length || 1;
-      const ok = Object.values(RT.results).filter(Boolean).length;
-      const acc = Math.round((ok / tot) * 100);
-      E.rateTable(st, t.id, +d.cgRate, acc);
-      if (st.tab === "hoy") redraw();
-      else { st.tab = "ruta"; redraw(); }
     } else if (d.cgKb === "check") {
       checkKeyboardTable();
     } else if (d.cgCuad) {
@@ -740,6 +805,7 @@
       RT.drillRes = E.gradeGreek(RT.drillAns, dItem.ans, st.strict);
       redraw();
     } else if (d.cgDnext !== undefined) {
+      const t = getTable(st.tableId);
       RT.drillScore[1]++;
       if (d.cgDnext === "1") RT.drillScore[0]++;
       RT.drillIdx++;
@@ -747,6 +813,9 @@
       RT.drillRes = null;
       RT.checked = false;
       RT.strokes = [];
+      if (RT.drillIdx >= (t.drills || []).length) {
+        finishLessonAndScore(t);
+      }
       redraw();
     }
   });
@@ -790,28 +859,21 @@
   document.addEventListener("change", ev => {
     if (typeof S === "undefined" || S.sec !== "cg") return;
     const t = ev.target;
-    if (t.id === "cg-tbl-sel") {
-      const tbl = getTable(t.value);
-      st.tableId = tbl.id;
-      st.block = tbl.block;
-      st.verbId = tbl.verbId;
-      resetSession();
+    if (t.id === "cg-layer-sel") {
+      st.layer = +t.value;
+      resetSession(2);
       E.saveState(st);
       redraw();
     } else if (t.id === "cg-verb-sel") {
       st.verbId = t.value;
-      resetSession();
-      E.saveState(st);
-      redraw();
-    } else if (t.id === "cg-cap") {
-      st.cap = +t.value;
+      resetSession(2);
       E.saveState(st);
       redraw();
     }
   });
 
   document.addEventListener("keydown", ev => {
-    if (typeof S === "undefined" || S.sec !== "cg" || st.tab !== "practicar") return;
+    if (typeof S === "undefined" || S.sec !== "cg" || st.tab !== "leccion") return;
     if (/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) {
       if (ev.key === "Enter" && ev.target.id === "cg-dinp") {
         ev.preventDefault();
@@ -824,13 +886,13 @@
       ev.preventDefault();
       const b = document.querySelector('[data-cg-pad="check"],[data-cg-cuad^="reveal:"]');
       if (b) b.click();
-    } else if (RT.checked && st.inputMode === "pizarra" && "123".includes(ev.key)) {
+    } else if (RT.checked && st.inputMode === "pizarra" && RT.step === 2 && "123".includes(ev.key)) {
       const b = document.querySelector(`[data-cg-cell="${+ev.key - 1}"]`);
       if (b) b.click();
     }
   });
 
-  window.cgNav = renderSubnav;
+  window.cgNav = cgNav;
   window.cgRender = cgRender;
   window.cgMount = cgMount;
 })();

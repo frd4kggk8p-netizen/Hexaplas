@@ -103,7 +103,24 @@ def main():
                 s = re.sub(r"\([^)]*\)", "", d.get(f, ""))
                 check_greek(s, f"table.{tid}.drill[{j}].{f}", errs)
 
-    # 4. Rotaciones
+    # 4. Niveles sucesivos: cubren todas las tablas exactamente una vez
+    seen_tids = []
+    all_tids = {t["id"] for t in tables}
+    for lv in D.get("LEVELS") or []:
+        lt = lv.get("tables") or []
+        if not (1 <= lv.get("req", 0) <= len(lt)):
+            errs.append(f"Nivel {lv.get('id')} con req inválido: {lv.get('req')} / {len(lt)}")
+        for tid in lt:
+            if tid not in all_tids:
+                errs.append(f"Nivel {lv.get('id')} referencia tabla inexistente: {tid}")
+            seen_tids.append(tid)
+    if len(seen_tids) != len(set(seen_tids)):
+        errs.append("Tablas duplicadas en LEVELS")
+    missing = all_tids - set(seen_tids)
+    if missing:
+        errs.append(f"Tablas sin nivel en LEVELS: {sorted(missing)}")
+
+    # 5. Rotaciones
     for key, rows in bundle["rotated"].items():
         for r in rows:
             check_greek(r["full"], f"rot.{key}.{r['p']}", errs)
