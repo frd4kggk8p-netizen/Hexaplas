@@ -163,10 +163,15 @@ const VAR=[];{const tag=(r,k,lv,i)=>{const c=Object.assign({},r);Object.definePr
 const rows=()=>S.sec=="fund"?((LVL[S.vl]||LVL.fund).rows||[]):(DATA[S.sec]||[]);const id=(r,i)=>r._id||(S.sec=="fund"&&S.vl!="fund"?"v"+S.vl+"_"+i:S.sec+i);
 /* audio: alemán, francés, noruego bokmål */
 const SAYL={de:"de-DE",fr:"fr-FR",no:"nb-NO"};
-const sayTxt=(t,l)=>String(t).replace(/\s*[\(\[][^\)\]]*[\)\]]/g,"").split(/\s*\/\s*/).map(x=>x.trim()).filter(Boolean).slice(0,2).join(", ");
+const sayTxt=(t,l)=>{const c=String(t||"").replace(/\s*[\(\[][^\)\]]*[\)\]]/g,"").split(/\s*\/\s*/).map(x=>x.trim()).filter(Boolean).slice(0,2).join(", ");return c||String(t||"").trim()};
 function toast(m){let e=document.getElementById("toast");if(!e){e=document.createElement("div");e.id="toast";e.style.cssText="position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink,#222);color:var(--bg,#fff);padding:8px 14px;border-radius:10px;font:.9rem var(--sans);z-index:99;max-width:90%";document.body.appendChild(e)}e.textContent=m;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",3500)}
-function say(t,l){try{const sy=window.speechSynthesis;if(!sy){toast("Tu navegador no tiene síntesis de voz.");return}sy.cancel();const u=new SpeechSynthesisUtterance(sayTxt(t,l));u.lang=SAYL[l]||"de-DE";u.rate=.85;const V=sy.getVoices()||[],p=l=="no"?["nb","no","nn"]:[l];const v=V.find(x=>p.some(q=>x.lang.toLowerCase().replace("_","-").startsWith(q)));if(v)u.voice=v;else if(l=="no"&&V.length)toast("Tu dispositivo no trae voz noruega; puede sonar con acento extraño.");sy.speak(u)}catch(e){}}
+if(typeof window!=="undefined"&&window.speechSynthesis){try{speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>{try{speechSynthesis.getVoices()}catch(e){}}}catch(e){}}
+const _NOV=/Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox/i;
+function pickVoice(l){try{const V=(window.speechSynthesis&&speechSynthesis.getVoices())||[];const P=l=="no"?["nb","no","nn"]:[l];const T=(SAYL[l]||"de-DE").toLowerCase();const ok=V.filter(v=>!_NOV.test(v.name||""));const ln=v=>(v.lang||"").toLowerCase().replace("_","-");return ok.find(v=>v.localService&&ln(v)==T)||ok.find(v=>v.localService&&P.some(q=>ln(v).startsWith(q)))||ok.find(v=>ln(v)==T)||ok.find(v=>P.some(q=>ln(v).startsWith(q)))||V.find(v=>P.some(q=>ln(v).startsWith(q)))||null}catch(e){return null}}
+let _UT=null,_SAYT=0,_SAYID=0,_SBTN=null;
+function say(t,l,btn){try{const sy=window.speechSynthesis;if(!sy||typeof SpeechSynthesisUtterance!=="function"){toast("Tu navegador no tiene síntesis de voz.");return}const txt=sayTxt(t,l);if(!txt)return;const my=++_SAYID;clearTimeout(_SAYT);if(_SBTN){_SBTN.classList.remove("on");_SBTN=null}const buildU=useV=>{const u=new SpeechSynthesisUtterance(txt);u.lang=SAYL[l]||"de-DE";u.rate=.88;if(useV){const v=pickVoice(l);if(v)u.voice=v}const clr=()=>{if(_SBTN===btn&&btn){btn.classList.remove("on");_SBTN=null}};u.onend=()=>{if(_UT===u)_UT=null;clr()};u.onerror=ev=>{if(_UT===u)_UT=null;const err=ev&&ev.error;if(err==="canceled"||err==="interrupted"){clr();return}if(useV&&my===_SAYID){const u2=buildU(false);_UT=u2;sy.speak(u2);return}clr();toast("No se pudo reproducir el audio"+(err?" ("+err+")":"")+".")};return u};const run=()=>{if(my!==_SAYID)return;try{if(sy.paused)sy.resume()}catch(e){}const u=buildU(true);_UT=u;if(btn){btn.classList.add("on");_SBTN=btn}if(!u.voice&&l=="no"&&(sy.getVoices()||[]).length)toast("Tu dispositivo no trae voz noruega; puede sonar con acento extraño.");sy.speak(u)};if(sy.speaking||sy.pending){sy.cancel();_SAYT=setTimeout(run,60)}else run()}catch(e){toast("Error al reproducir el audio.")}}
 const spk=(t,l)=>SAYL[l]&&t&&t!="-"?`<button class="sp" data-say="${l}" data-t="${esc(t)}" title="Escuchar">🔊</button>`:"";
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-say]");if(!b)return;e.stopPropagation();say(b.dataset.t,b.dataset.say,b)},true);
 const norm=s=>String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/ς/g,"σ").replace(/ß/g,"ss").replace(/ø/g,"o").replace(/æ/g,"ae").replace(/[₀-₉]/g,c=>c.charCodeAt(0)-8320);
 const shuf=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const empty=()=>`<div class="empty">Esta sección se carga en la próxima entrega.</div>`;
@@ -303,7 +308,6 @@ function bind(){
  on("[data-sf]",e=>{const k=e.dataset.sf;S.sf[k]^=1;if(!SF.some(([x])=>S.sf[x]))S.sf.de=1;psf();go()});on("[data-sfa]",()=>{SF.forEach(([k])=>S.sf[k]=1);psf();go()});on("#qc",()=>{S.q="";go()});
  on("[data-mf]",e=>{S.mf=e.dataset.mf;S.deck=null;S.qz=null;S.open={};go()});
  on("[data-lv]",e=>{S.vl=e.dataset.lv;S.deck=null;S.qz=null;S.q="";S.rq="";S.open={};go()});
- document.querySelectorAll("[data-say]").forEach(b=>b.onclick=ev=>{ev.stopPropagation();say(b.dataset.t,b.dataset.say)});
  on("[data-v]",e=>{S.vis[e.dataset.v]^=1;go()});on("[data-o]",e=>{S.open[e.dataset.o]^=1;go()});on("[data-g]",e=>{S.open["g"+e.dataset.g]^=1;go()});
  on("#sh",()=>{S.shown=true;go()});on("#fullb",()=>{S.full=!S.full;fsv();go()});on("[data-wo]",e=>{S.open["w"+e.dataset.wo]^=1;go()});on("[data-r]",e=>rate(+e.dataset.r));on("#rb",()=>{S.deck=null;go()});on("#nx",()=>{S.qz=null;go()});
  on("[data-qt]",e=>{S.qt=e.dataset.qt;S.qz=null;go()});
@@ -416,7 +420,7 @@ const HP=HB.flatMap((u,ui)=>u.ph.map((p,pi)=>({...p,u:u.id,lv:u.lv,id:"h"+ui+"_"
 Object.assign(S,{hl:"A1",hm:"unidades",hu:"",ho:{},hd:null,hcur:null,hsh:false,hpl:"en",hc:null,hod:null,hqd:null,hqm:"de",hs:[0,0],gq:"",gl:"",dd:"",dsh:true,dr:-1,drv:{}});
 const HU=id=>HB.find(u=>u.id==id),hpool=()=>HP.filter(p=>p.lv==S.hl&&(!S.hu||p.u==S.hu));
 const hreset=()=>{S.hd=null;S.hc=null;S.hod=null;S.hqd=null};
-const speak=t=>{try{const s=window.speechSynthesis;if(!s)return;s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="de-DE";u.rate=.9;s.speak(u)}catch(e){}};
+const speak=(t,btn)=>say(t,"de",btn);
 const hnav=()=>HMB.map(([k,v])=>`<button class="${S.hm==k?"on":""}" data-hm="${k}">${v}</button>`).join("");
 const tbl=tb=>tb&&tb.length?`<div class="wrap"><table class="gt">${tb.map((r,i)=>`<tr>${r.map(c=>i?`<td>${esc(c)}</td>`:`<th>${esc(c)}</th>`).join("")}</tr>`).join("")}</table></div>`:"";
 const cmpb=u=>u.cmp?`<p class="cmp"><b>Compare:</b> ${esc(u.cmp)}</p>`:"";
@@ -460,9 +464,9 @@ function hQz(){
 }
 
 let DPLAY=0;
-const dstop=()=>{DPLAY++;try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}};
+const dstop=()=>{DPLAY++;_SAYID++;clearTimeout(_SAYT);if(_SBTN){_SBTN.classList.remove("on");_SBTN=null}_UT=null;try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}};
 const dline=k=>{const [id,i]=k.split("_"),d=DLG(id);return d&&d.ln[+i]};
-function playAll(d){const s=window.speechSynthesis;if(!s)return;s.cancel();DPLAY++;const my=DPLAY;let i=0;const next=()=>{if(my!=DPLAY||i>=d.ln.length)return;const l=d.ln[i];if(l[0]==S.dr){i++;setTimeout(next,3500);return}const u=new SpeechSynthesisUtterance(l[1]);u.lang="de-DE";u.rate=.9;u.onend=()=>{i++;setTimeout(next,350)};s.speak(u)};next()}
+function playAll(d){try{const s=window.speechSynthesis;if(!s||typeof SpeechSynthesisUtterance!=="function"){toast("Tu navegador no tiene síntesis de voz.");return}DPLAY++;_SAYID++;clearTimeout(_SAYT);const my=DPLAY;let i=0;const next=()=>{if(my!=DPLAY||i>=d.ln.length)return;const l=d.ln[i];if(l[0]==S.dr){i++;setTimeout(next,3500);return}try{if(s.paused)s.resume()}catch(e){}const u=new SpeechSynthesisUtterance(l[1]);u.lang="de-DE";u.rate=.9;const v=pickVoice("de");if(v)u.voice=v;_UT=u;u.onend=()=>{if(_UT===u)_UT=null;i++;setTimeout(next,350)};u.onerror=()=>{if(_UT===u)_UT=null;i++;setTimeout(next,350)};s.speak(u)};if(s.speaking||s.pending){s.cancel();_SAYT=setTimeout(next,60)}else next()}catch(e){toast("Error al reproducir el audio.")}}
 function hDlg(){
  if(!S.dd)return `<p class="mut">Short scenes for real situations: from flat-share interviews to lawyers and philosophy cafés. Read them, then switch to role-play and speak your part.</p>`+DL.filter(d=>d.lv==S.hl).map(d=>`<div class="ph" data-hd="${d.id}"><div class="pd">${esc(d.t)}</div><div class="pe">${esc(d.sit)}</div><div class="mut">${esc(d.roles.join(" · "))}</div></div>`).join("");
  const d=DLG(S.dd);
@@ -475,7 +479,7 @@ function gz(){
 }
 document.addEventListener("click",e=>{
  const t=e.target.closest("button,.ph,.bub");if(!t||(S.sec!="hb"&&S.sec!="gr"))return;const d=t.dataset;let r=1;
- if(d.sp!==undefined){const p=HP.find(x=>x.id==d.sp);if(p)speak(p.de);return}
+ if(d.sp!==undefined){const p=HP.find(x=>x.id==d.sp);if(p)speak(p.de,t);return}
  if(S.sec=="gr"){if(d.gl!==undefined)S.gl=d.gl;else if(d.gu){const u=HU(d.gu);S.sec="hb";S.hl=u.lv;S.hu=u.id;S.hm="unidades";hreset()}else r=0;if(r)go();return}
  if(d.hl){S.hl=d.hl;S.hu="";S.dd="";hreset()}
  else if(d.hm){S.hm=d.hm;hreset()}
@@ -496,7 +500,7 @@ document.addEventListener("click",e=>{
  else if(d.dv){S.drv[d.dv]=true}
  else if(d.dplay){playAll(DLG(S.dd));return}
  else if(d.dstop){dstop();return}
- else if(d.dsp){const l=dline(d.dsp);if(l)speak(l[1]);return}
+ else if(d.dsp){const l=dline(d.dsp);if(l)speak(l[1],t);return}
  else r=0;
  if(r)go();
 });
